@@ -1,0 +1,279 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: source
+        run: |
+          mkdir -p app/src/main/java/my/share
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'my.share'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'my.share'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <application android:label="MyShare" android:theme="@android:style/Theme.Material.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".ShareService" android:exported="false"
+                      android:foregroundServiceType="connectedDevice"/>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/my/share/MainActivity.java <<'EOF'
+          package my.share;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.*;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private TextView text;
+              private final Runnable refresh = new Runnable() {
+                  public void run() {
+                      text.setText(ShareService.status);
+                      handler.postDelayed(this, 1000);
+                  }
+              };
+
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(48, 48, 48, 48);
+                  Button start = new Button(this);
+                  start.setText("시작");
+                  start.setOnClickListener(v -> startForegroundService(new Intent(this, ShareService.class)));
+                  Button stop = new Button(this);
+                  stop.setText("중지");
+                  stop.setOnClickListener(v -> stopService(new Intent(this, ShareService.class)));
+                  text = new TextView(this);
+                  text.setTextSize(20);
+                  EditText oldInput = passwordInput("이전 비밀번호");
+                  EditText newInput = passwordInput("새 비밀번호 (8~63자)");
+                  Button change = new Button(this);
+                  change.setText("비밀번호 변경");
+                  change.setOnClickListener(v -> {
+                      String next = newInput.getText().toString();
+                      String message;
+                      if (!oldInput.getText().toString().equals(getSharedPreferences("s", MODE_PRIVATE)
+                              .getString("pw", ShareService.PASSWORD))) {
+                          message = "이전 비밀번호가 틀립니다.";
+                      } else if (!next.matches("[ -~]{8,63}")) {
+                          message = "영문, 숫자, 기호로 8~63자를 입력하세요.";
+                      } else {
+                          getSharedPreferences("s", MODE_PRIVATE).edit().putString("pw", next).apply();
+                          oldInput.setText("");
+                          newInput.setText("");
+                          message = "변경했습니다. 중지 후 다시 시작하면 적용됩니다.";
+                      }
+                      Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                  });
+                  box.addView(start);
+                  box.addView(stop);
+                  box.addView(oldInput);
+                  box.addView(newInput);
+                  box.addView(change);
+                  box.addView(text);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(box);
+                  setContentView(scroll);
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES,
+                              Manifest.permission.POST_NOTIFICATIONS}, 1);
+                  } else {
+                      requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                              Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+                  }
+              }
+
+              private EditText passwordInput(String hint) {
+                  EditText input = new EditText(this);
+                  input.setHint(hint);
+                  input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                          | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  return input;
+              }
+
+              protected void onResume() { super.onResume(); handler.post(refresh); }
+              protected void onPause() { super.onPause(); handler.removeCallbacks(refresh); }
+          }
+          EOF
+
+          cat > app/src/main/java/my/share/ShareService.java <<'EOF'
+          package my.share;
+
+          import android.app.*;
+          import android.content.Intent;
+          import android.net.wifi.WifiManager;
+          import android.net.wifi.p2p.*;
+          import android.os.*;
+          import java.io.*;
+          import java.net.*;
+          import java.nio.charset.StandardCharsets;
+          import java.util.concurrent.*;
+
+          public class ShareService extends Service {
+              static final String SSID = "DIRECT-my-Share";
+              static final String PASSWORD = "myshare1234";
+              static final int PORT = 1080;
+              static volatile String status = "중지됨";
+
+              private final ExecutorService pool = Executors.newCachedThreadPool();
+              private WifiP2pManager manager;
+              private WifiP2pManager.Channel channel;
+              private ServerSocket server;
+              private PowerManager.WakeLock wake;
+              private WifiManager.WifiLock wifi;
+              private boolean running;
+              private final java.util.Set<Closeable> sockets = ConcurrentHashMap.newKeySet();
+              private String password;
+              private String allowed;
+
+              public IBinder onBind(Intent i) { return null; }
+
+              public int onStartCommand(Intent i, int flags, int id) {
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  nm.createNotificationChannel(new NotificationChannel("s", "MyShare",
+                          NotificationManager.IMPORTANCE_LOW));
+                  Notification n = new Notification.Builder(this, "s")
+                          .setContentTitle("MyShare 실행 중")
+                          .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                          .build();
+                  try {
+                      startForeground(1, n);
+                  } catch (Exception e) {
+                      status = "권한을 허용해 주세요: " + e.getMessage();
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  if (running) return START_NOT_STICKY;
+                  running = true;
+                  password = getSharedPreferences("s", MODE_PRIVATE).getString("pw", PASSWORD);
+                  status = "시작하는 중";
+                  wake = getSystemService(PowerManager.class)
+                          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "my:share");
+                  wake.acquire();
+                  wifi = getSystemService(WifiManager.class)
+                          .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "my:share");
+                  wifi.acquire();
+                  manager = getSystemService(WifiP2pManager.class);
+                  channel = manager.initialize(this, getMainLooper(), null);
+                  manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
+                      public void onSuccess() { createGroup(); }
+                      public void onFailure(int r) { createGroup(); }
+                  });
+                  return START_NOT_STICKY;
+              }
+
+              private void createGroup() {
+                  WifiP2pConfig config = new WifiP2pConfig.Builder()
+                          .setNetworkName(SSID).setPassphrase(password).build();
+                  try {
+                      manager.createGroup(channel, config, new WifiP2pManager.ActionListener() {
+                          public void onSuccess() { startProxy(); }
+                          public void onFailure(int r) {
+                              status = "핫스팟 생성 실패 (" + r + "). Wi-Fi를 켜고 중지 후 다시 시작하세요.";
+                          }
+                      });
+                  } catch (SecurityException e) {
+                      status = "근처 기기 권한을 허용해 주세요.";
+                  }
+              }
+
+              private void startProxy() {
+                  pool.execute(() -> {
+                      try {
+                          server = new ServerSocket(PORT);
+                          status = "Wi-Fi 이름: " + SSID
+                                  + "\nSOCKS5 주소: 192.168.49.1\n포트: " + PORT;
+                          while (true) {
+                              Socket client = server.accept();
+                              String ip = client.getInetAddress().getHostAddress();
+                              if (allowed == null && ip.startsWith("192.168.49.")) allowed = ip;
+                              if (ip.equals(allowed)) {
+                                  pool.execute(() -> handle(client));
+                              } else {
+                                  close(client);
+                              }
+                          }
+                      } catch (IOException e) {
+                          if (server == null || !server.isClosed()) status = "프록시 오류: " + e.getMessage();
+                      }
+                  });
+              }
+
+              private void handle(Socket client) {
+                  Socket remote = new Socket();
+                  sockets.add(client);
+                  sockets.add(remote);
+                  try {
+                      client.setTcpNoDelay(true);
+                      DataInputStream in = new DataInputStream(client.getInputStream());
+                      OutputStream out = client.getOutputStream();
+                      if (in.readUnsignedByte() != 5) return;
+                      in.readFully(new byte[in.readUnsignedByte()]);
+                      out.write(new byte[]{5, 0});
+                      if (in.readUnsignedByte() != 5) return;
+                      int command = in.readUnsignedByte();
+                      in.readUnsignedByte();
+                      InetAddress host = readAddress(in);
+                      int port = in.readUnsignedShort();
+                      if (command == 1) {
+                          remote.setTcpNoDelay(true);
+                          remote.connect(new InetSocketAddress(host, port), 10000);
+                          reply(out, client.getLocalAddress(), remote.getLocalPort());
+                          pool.execute(() -> pipe(client, remote));
+                          pipe(remote, clien
