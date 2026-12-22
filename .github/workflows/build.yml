@@ -276,4 +276,130 @@ jobs:
                           remote.connect(new InetSocketAddress(host, port), 10000);
                           reply(out, client.getLocalAddress(), remote.getLocalPort());
                           pool.execute(() -> pipe(client, remote));
-                          pipe(remote, clien
+                          pipe(remote, client);
+                      } else if (command == 3) {
+                          udp(client, in, out);
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      close(client);
+                      close(remote);
+                      sockets.remove(client);
+                      sockets.remove(remote);
+                  }
+              }
+
+              private static InetAddress readAddress(DataInputStream in) throws IOException {
+                  int type = in.readUnsignedByte();
+                  byte[] data = new byte[type == 1 ? 4 : type == 4 ? 16 : in.readUnsignedByte()];
+                  in.readFully(data);
+                  if (type == 3) return InetAddress.getByName(new String(data, StandardCharsets.US_ASCII));
+                  return InetAddress.getByAddress(data);
+              }
+
+              private static void reply(OutputStream out, InetAddress address, int port) throws IOException {
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  b.write(new byte[]{5, 0, 0, (byte) (address.getAddress().length == 4 ? 1 : 4)});
+                  b.write(address.getAddress());
+                  b.write(port >> 8);
+                  b.write(port);
+                  out.write(b.toByteArray());
+              }
+
+              private void udp(Socket control, InputStream in, OutputStream out) throws IOException {
+                  DatagramSocket inside = new DatagramSocket(new InetSocketAddress(control.getLocalAddress(), 0));
+                  DatagramSocket outside = new DatagramSocket();
+                  sockets.add(inside);
+                  sockets.add(outside);
+                  SocketAddress[] phone = new SocketAddress[1];
+                  try {
+                      pool.execute(() -> {
+                          try {
+                              byte[] buffer = new byte[65535];
+                              while (true) {
+                                  DatagramPacket p = new DatagramPacket(buffer, buffer.length);
+                                  inside.receive(p);
+                                  if (!p.getAddress().equals(control.getInetAddress())) continue;
+                                  synchronized (phone) { phone[0] = p.getSocketAddress(); }
+                                  try {
+                                      DataInputStream d = new DataInputStream(
+                                              new ByteArrayInputStream(buffer, 0, p.getLength()));
+                                      d.readUnsignedShort();
+                                      if (d.readUnsignedByte() != 0) continue;
+                                      InetAddress host = readAddress(d);
+                                      int port = d.readUnsignedShort();
+                                      outside.send(new DatagramPacket(buffer, p.getLength() - d.available(),
+                                              d.available(), host, port));
+                                  } catch (IOException ignored) {
+                                  }
+                              }
+                          } catch (IOException ignored) {
+                          }
+                      });
+                      pool.execute(() -> {
+                          try {
+                              byte[] buffer = new byte[65535];
+                              while (true) {
+                                  DatagramPacket p = new DatagramPacket(buffer, buffer.length);
+                                  outside.receive(p);
+                                  byte[] from = p.getAddress().getAddress();
+                                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                                  b.write(new byte[]{0, 0, 0, (byte) (from.length == 4 ? 1 : 4)});
+                                  b.write(from);
+                                  b.write(p.getPort() >> 8);
+                                  b.write(p.getPort());
+                                  b.write(buffer, 0, p.getLength());
+                                  SocketAddress target;
+                                  synchronized (phone) { target = phone[0]; }
+                                  if (target == null) continue;
+                                  byte[] data = b.toByteArray();
+                                  inside.send(new DatagramPacket(data, data.length, target));
+                              }
+                          } catch (IOException ignored) {
+                          }
+                      });
+                      reply(out, control.getLocalAddress(), inside.getLocalPort());
+                      while (in.read() != -1) { }
+                  } finally {
+                      close(inside);
+                      close(outside);
+                      sockets.remove(inside);
+                      sockets.remove(outside);
+                  }
+              }
+
+              private void pipe(Socket from, Socket to) {
+                  try {
+                      byte[] buffer = new byte[16384];
+                      int n;
+                      InputStream in = from.getInputStream();
+                      OutputStream out = to.getOutputStream();
+                      while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                      to.shutdownOutput();
+                  } catch (IOException e) {
+                      close(from);
+                      close(to);
+                  }
+              }
+
+              private static void close(Closeable c) {
+                  try { if (c != null) c.close(); } catch (IOException ignored) { }
+              }
+
+              public void onDestroy() {
+                  close(server);
+                  for (Closeable c : sockets) close(c);
+                  pool.shutdownNow();
+                  if (manager != null) manager.removeGroup(channel, null);
+                  if (wake != null && wake.isHeld()) wake.release();
+                  if (wifi != null && wifi.isHeld()) wifi.release();
+                  status = "중지됨";
+              }
+          }
+          EOF
+      - name: build
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyShare
+          path: app/build/outputs/apk/debug/app-debug.apk
