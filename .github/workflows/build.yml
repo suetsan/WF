@@ -99,10 +99,34 @@ jobs:
                   Button stop = new Button(this);
                   stop.setText("중지");
                   stop.setOnClickListener(v -> stopService(new Intent(this, ShareService.class)));
+                  TextView bandLabel = new TextView(this);
+                  bandLabel.setText("주파수 (바꾼 뒤 중지 후 다시 시작)");
+                  RadioGroup bandGroup = new RadioGroup(this);
+                  bandGroup.setOrientation(LinearLayout.HORIZONTAL);
+                  RadioButton band24 = new RadioButton(this);
+                  band24.setText("2.4GHz");
+                  band24.setId(1);
+                  RadioButton band5 = new RadioButton(this);
+                  band5.setText("5GHz");
+                  band5.setId(2);
+                  bandGroup.addView(band24);
+                  bandGroup.addView(band5);
+                  bandGroup.check(getSharedPreferences("s", MODE_PRIVATE).getInt("band", 1));
+                  bandGroup.setOnCheckedChangeListener((g, id) ->
+                          getSharedPreferences("s", MODE_PRIVATE).edit().putInt("band", id).apply());
                   text = new TextView(this);
                   text.setTextSize(20);
                   EditText oldInput = passwordInput("이전 비밀번호");
                   EditText newInput = passwordInput("새 비밀번호 (8~63자)");
+                  CheckBox show = new CheckBox(this);
+                  show.setText("비밀번호 보이기");
+                  show.setOnCheckedChangeListener((c, on) -> {
+                      int type = android.text.InputType.TYPE_CLASS_TEXT | (on
+                              ? android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                              : android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                      oldInput.setInputType(type);
+                      newInput.setInputType(type);
+                  });
                   Button change = new Button(this);
                   change.setText("비밀번호 변경");
                   change.setOnClickListener(v -> {
@@ -123,8 +147,11 @@ jobs:
                   });
                   box.addView(start);
                   box.addView(stop);
+                  box.addView(bandLabel);
+                  box.addView(bandGroup);
                   box.addView(oldInput);
                   box.addView(newInput);
+                  box.addView(show);
                   box.addView(change);
                   box.addView(text);
                   ScrollView scroll = new ScrollView(this);
@@ -219,8 +246,11 @@ jobs:
               }
 
               private void createGroup() {
+                  int band = getSharedPreferences("s", MODE_PRIVATE).getInt("band", 1) == 2
+                          ? WifiP2pConfig.GROUP_OWNER_BAND_5GHZ : WifiP2pConfig.GROUP_OWNER_BAND_2GHZ;
                   WifiP2pConfig config = new WifiP2pConfig.Builder()
-                          .setNetworkName(SSID).setPassphrase(password).build();
+                          .setNetworkName(SSID).setPassphrase(password)
+                          .setGroupOperatingBand(band).build();
                   try {
                       manager.createGroup(channel, config, new WifiP2pManager.ActionListener() {
                           public void onSuccess() { startProxy(); }
