@@ -56,7 +56,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.WAKE_LOCK"/>
-              <application android:label="MyShare" android:theme="@android:style/Theme.Material.Light">
+              <application android:label="MyShare" android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -74,89 +74,290 @@ jobs:
 
           import android.Manifest;
           import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
           import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
           import android.os.*;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
           import android.widget.*;
 
           public class MainActivity extends Activity {
               private final Handler handler = new Handler(Looper.getMainLooper());
-              private TextView text;
+              private TextView statusText;
+              private TextView logText;
+              private View dot;
+              private String lastLog = "";
               private final Runnable refresh = new Runnable() {
                   public void run() {
-                      text.setText(ShareService.status);
+                      String s = ShareService.status;
+                      statusText.setText(s);
+                      int c;
+                      if (s.startsWith("Wi-Fi 이름")) c = 0xFF16A34A;
+                      else if (s.contains("실패") || s.contains("오류") || s.contains("권한")) c = 0xFFDC2626;
+                      else if (s.startsWith("시작")) c = 0xFFF59E0B;
+                      else c = 0xFF9CA3AF;
+                      dot.setBackground(bg(c, 8));
+                      String t = ShareService.logText();
+                      if (!t.equals(lastLog)) {
+                          lastLog = t;
+                          logText.setText(t);
+                      }
                       handler.postDelayed(this, 1000);
                   }
               };
 
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+              }
+
+              private GradientDrawable bg(int color, int radiusDp) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color);
+                  d.setCornerRadius(dp(radiusDp));
+                  return d;
+              }
+
+              private LinearLayout card() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  c.setBackground(bg(Color.WHITE, 16));
+                  c.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  c.setElevation(dp(2));
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.setMargins(0, 0, 0, dp(14));
+                  c.setLayoutParams(p);
+                  return c;
+              }
+
+              private TextView title(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(16);
+                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  t.setTextColor(0xFF1F2937);
+                  t.setPadding(0, 0, 0, dp(10));
+                  return t;
+              }
+
+              private TextView hint(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(13);
+                  t.setTextColor(0xFF6B7280);
+                  t.setPadding(0, dp(10), 0, 0);
+                  return t;
+              }
+
+              private Button button(String s, int color) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setAllCaps(false);
+                  b.setTextColor(Color.WHITE);
+                  b.setTextSize(16);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setStateListAnimator(null);
+                  b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), bg(color, 12), null));
+                  return b;
+              }
+
+              private TextView segment(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setGravity(Gravity.CENTER);
+                  t.setTextSize(15);
+                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  return t;
+              }
+
+              private void paintSeg(TextView t, boolean on) {
+                  t.setBackground(on ? bg(Color.WHITE, 9) : null);
+                  t.setTextColor(on ? 0xFF1D4ED8 : 0xFF6B7280);
+              }
+
+              private EditText field(String h) {
+                  EditText e = new EditText(this);
+                  e.setHint(h);
+                  e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  e.setSingleLine(true);
+                  e.setTextSize(16);
+                  e.setBackground(bg(0xFFF3F4F6, 12));
+                  e.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  return e;
+              }
+
+              private LinearLayout.LayoutParams fieldParams() {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.setMargins(0, 0, 0, dp(10));
+                  return p;
+              }
+
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  LinearLayout box = new LinearLayout(this);
-                  box.setOrientation(LinearLayout.VERTICAL);
-                  box.setPadding(48, 48, 48, 48);
-                  Button start = new Button(this);
-                  start.setText("시작");
+                  getWindow().setStatusBarColor(0xFFF3F4F6);
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                  SharedPreferences prefs = getSharedPreferences("s", MODE_PRIVATE);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(16), dp(16), dp(16), dp(24));
+
+                  LinearLayout header = new LinearLayout(this);
+                  header.setOrientation(LinearLayout.VERTICAL);
+                  GradientDrawable hg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                          new int[]{0xFF2563EB, 0xFF7C3AED});
+                  hg.setCornerRadius(dp(20));
+                  header.setBackground(hg);
+                  header.setPadding(dp(22), dp(22), dp(22), dp(22));
+                  TextView name = new TextView(this);
+                  name.setText("MyShare");
+                  name.setTextSize(26);
+                  name.setTypeface(Typeface.DEFAULT_BOLD);
+                  name.setTextColor(Color.WHITE);
+                  TextView sub = new TextView(this);
+                  sub.setText("Wi-Fi 공유 프록시");
+                  sub.setTextSize(14);
+                  sub.setTextColor(0xCCFFFFFF);
+                  header.addView(name);
+                  header.addView(sub);
+                  LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+                  hp.setMargins(0, 0, 0, dp(14));
+                  root.addView(header, hp);
+
+                  LinearLayout statusCard = card();
+                  LinearLayout statusRow = new LinearLayout(this);
+                  statusRow.setOrientation(LinearLayout.HORIZONTAL);
+                  statusRow.setGravity(Gravity.CENTER_VERTICAL);
+                  dot = new View(this);
+                  statusRow.addView(dot, new LinearLayout.LayoutParams(dp(16), dp(16)));
+                  TextView st = title("상태");
+                  st.setPadding(dp(10), 0, 0, 0);
+                  statusRow.addView(st);
+                  statusCard.addView(statusRow);
+                  statusText = new TextView(this);
+                  statusText.setTextSize(16);
+                  statusText.setTextColor(0xFF374151);
+                  statusText.setLineSpacing(0, 1.25f);
+                  statusText.setPadding(0, dp(10), 0, dp(14));
+                  statusCard.addView(statusText);
+                  LinearLayout buttons = new LinearLayout(this);
+                  buttons.setOrientation(LinearLayout.HORIZONTAL);
+                  Button start = button("시작", 0xFF16A34A);
                   start.setOnClickListener(v -> startForegroundService(new Intent(this, ShareService.class)));
-                  Button stop = new Button(this);
-                  stop.setText("중지");
+                  Button stop = button("중지", 0xFFDC2626);
                   stop.setOnClickListener(v -> stopService(new Intent(this, ShareService.class)));
-                  TextView bandLabel = new TextView(this);
-                  bandLabel.setText("주파수 (바꾼 뒤 중지 후 다시 시작)");
-                  RadioGroup bandGroup = new RadioGroup(this);
-                  bandGroup.setOrientation(LinearLayout.HORIZONTAL);
-                  RadioButton band24 = new RadioButton(this);
-                  band24.setText("2.4GHz");
-                  band24.setId(1);
-                  RadioButton band5 = new RadioButton(this);
-                  band5.setText("5GHz");
-                  band5.setId(2);
-                  bandGroup.addView(band24);
-                  bandGroup.addView(band5);
-                  bandGroup.check(getSharedPreferences("s", MODE_PRIVATE).getInt("band", 1));
-                  bandGroup.setOnCheckedChangeListener((g, id) ->
-                          getSharedPreferences("s", MODE_PRIVATE).edit().putInt("band", id).apply());
-                  text = new TextView(this);
-                  text.setTextSize(20);
-                  EditText oldInput = passwordInput("이전 비밀번호");
-                  EditText newInput = passwordInput("새 비밀번호 (8~63자)");
+                  LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(50), 1);
+                  l1.setMargins(0, 0, dp(6), 0);
+                  LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+                  l2.setMargins(dp(6), 0, 0, 0);
+                  buttons.addView(start, l1);
+                  buttons.addView(stop, l2);
+                  statusCard.addView(buttons);
+                  root.addView(statusCard);
+
+                  LinearLayout bandCard = card();
+                  bandCard.addView(title("주파수"));
+                  LinearLayout bandRow = new LinearLayout(this);
+                  bandRow.setOrientation(LinearLayout.HORIZONTAL);
+                  bandRow.setBackground(bg(0xFFE5E7EB, 12));
+                  bandRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+                  TextView b24 = segment("2.4GHz");
+                  TextView b5 = segment("5GHz");
+                  bandRow.addView(b24, new LinearLayout.LayoutParams(0, dp(42), 1));
+                  bandRow.addView(b5, new LinearLayout.LayoutParams(0, dp(42), 1));
+                  Runnable paint = () -> {
+                      int band = prefs.getInt("band", 1);
+                      paintSeg(b24, band == 1);
+                      paintSeg(b5, band == 2);
+                  };
+                  paint.run();
+                  b24.setOnClickListener(v -> { prefs.edit().putInt("band", 1).apply(); paint.run(); });
+                  b5.setOnClickListener(v -> { prefs.edit().putInt("band", 2).apply(); paint.run(); });
+                  bandCard.addView(bandRow);
+                  bandCard.addView(hint("바꾼 뒤 중지 → 시작하면 적용됩니다."));
+                  root.addView(bandCard);
+
+                  LinearLayout pwCard = card();
+                  pwCard.addView(title("Wi-Fi 비밀번호 변경"));
+                  EditText oldInput = field("이전 비밀번호");
+                  EditText newInput = field("새 비밀번호 (8~63자)");
+                  pwCard.addView(oldInput, fieldParams());
+                  pwCard.addView(newInput, fieldParams());
                   CheckBox show = new CheckBox(this);
                   show.setText("비밀번호 보이기");
                   show.setOnCheckedChangeListener((c, on) -> {
-                      int type = android.text.InputType.TYPE_CLASS_TEXT | (on
-                              ? android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                              : android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                      int type = InputType.TYPE_CLASS_TEXT | (on
+                              ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                              : InputType.TYPE_TEXT_VARIATION_PASSWORD);
                       oldInput.setInputType(type);
                       newInput.setInputType(type);
                   });
-                  Button change = new Button(this);
-                  change.setText("비밀번호 변경");
+                  pwCard.addView(show);
+                  Button change = button("비밀번호 변경", 0xFF2563EB);
                   change.setOnClickListener(v -> {
                       String next = newInput.getText().toString();
                       String message;
-                      if (!oldInput.getText().toString().equals(getSharedPreferences("s", MODE_PRIVATE)
-                              .getString("pw", ShareService.PASSWORD))) {
+                      if (!oldInput.getText().toString().equals(prefs.getString("pw", ShareService.PASSWORD))) {
                           message = "이전 비밀번호가 틀립니다.";
                       } else if (!next.matches("[ -~]{8,63}")) {
                           message = "영문, 숫자, 기호로 8~63자를 입력하세요.";
                       } else {
-                          getSharedPreferences("s", MODE_PRIVATE).edit().putString("pw", next).apply();
+                          prefs.edit().putString("pw", next).apply();
                           oldInput.setText("");
                           newInput.setText("");
                           message = "변경했습니다. 중지 후 다시 시작하면 적용됩니다.";
                       }
                       Toast.makeText(this, message, Toast.LENGTH_LONG).show();
                   });
-                  box.addView(start);
-                  box.addView(stop);
-                  box.addView(bandLabel);
-                  box.addView(bandGroup);
-                  box.addView(oldInput);
-                  box.addView(newInput);
-                  box.addView(show);
-                  box.addView(change);
-                  box.addView(text);
+                  pwCard.addView(change, new LinearLayout.LayoutParams(-1, dp(50)));
+                  root.addView(pwCard);
+
+                  LinearLayout logCard = card();
+                  logCard.addView(title("접속 기록"));
+                  logCard.addView(hint("공기계가 이 태블릿을 통해 접속한 목적지입니다. 같은 목적지는 횟수(×)로 합쳐집니다."));
+                  logText = new TextView(this);
+                  logText.setTypeface(Typeface.MONOSPACE);
+                  logText.setTextSize(12);
+                  logText.setTextColor(0xFFD1D5DB);
+                  logText.setBackground(bg(0xFF111827, 12));
+                  logText.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.setMargins(0, dp(12), 0, dp(12));
+                  logCard.addView(logText, lp);
+                  LinearLayout logButtons = new LinearLayout(this);
+                  logButtons.setOrientation(LinearLayout.HORIZONTAL);
+                  Button copy = button("기록 복사", 0xFF4B5563);
+                  copy.setOnClickListener(v -> {
+                      getSystemService(ClipboardManager.class)
+                              .setPrimaryClip(ClipData.newPlainText("log", ShareService.logText()));
+                      Toast.makeText(this, "복사했습니다.", Toast.LENGTH_SHORT).show();
+                  });
+                  Button clear = button("기록 지우기", 0xFF9CA3AF);
+                  clear.setOnClickListener(v -> {
+                      ShareService.clearLog();
+                      lastLog = "";
+                  });
+                  LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(0, dp(46), 1);
+                  l3.setMargins(0, 0, dp(6), 0);
+                  LinearLayout.LayoutParams l4 = new LinearLayout.LayoutParams(0, dp(46), 1);
+                  l4.setMargins(dp(6), 0, 0, 0);
+                  logButtons.addView(copy, l3);
+                  logButtons.addView(clear, l4);
+                  logCard.addView(logButtons);
+                  root.addView(logCard);
+
                   ScrollView scroll = new ScrollView(this);
-                  scroll.addView(box);
+                  scroll.setBackgroundColor(0xFFF3F4F6);
+                  scroll.addView(root);
                   setContentView(scroll);
+
                   if (Build.VERSION.SDK_INT >= 33) {
                       requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES,
                               Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -164,14 +365,6 @@ jobs:
                       requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                               Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
                   }
-              }
-
-              private EditText passwordInput(String hint) {
-                  EditText input = new EditText(this);
-                  input.setHint(hint);
-                  input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                          | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  return input;
               }
 
               protected void onResume() { super.onResume(); handler.post(refresh); }
@@ -197,6 +390,39 @@ jobs:
               static final String PASSWORD = "myshare1234";
               static final int PORT = 1080;
               static volatile String status = "중지됨";
+
+              static final java.util.Map<String, Integer> destinations = java.util.Collections.synchronizedMap(
+                      new java.util.LinkedHashMap<String, Integer>() {
+                          protected boolean removeEldestEntry(java.util.Map.Entry<String, Integer> e) {
+                              return size() > 500;
+                          }
+                      });
+
+              static void record(String kind, InetAddress a, int port) {
+                  String s = a.toString();
+                  if (s.startsWith("/")) s = s.substring(1);
+                  String key = kind + "  " + s + " : " + port;
+                  synchronized (destinations) {
+                      Integer n = destinations.remove(key);
+                      destinations.put(key, n == null ? 1 : n + 1);
+                  }
+              }
+
+              static String logText() {
+                  java.util.List<String> lines = new java.util.ArrayList<>();
+                  synchronized (destinations) {
+                      for (java.util.Map.Entry<String, Integer> e : destinations.entrySet()) {
+                          lines.add(e.getKey() + "  ×" + e.getValue());
+                      }
+                  }
+                  if (lines.isEmpty()) return "아직 접속 기록이 없습니다.";
+                  java.util.Collections.reverse(lines);
+                  StringBuilder b = new StringBuilder();
+                  for (int i = 0; i < lines.size() && i < 80; i++) b.append(lines.get(i)).append('\n');
+                  return b.toString().trim();
+              }
+
+              static void clearLog() { destinations.clear(); }
 
               private final ExecutorService pool = Executors.newCachedThreadPool();
               private WifiP2pManager manager;
@@ -302,6 +528,7 @@ jobs:
                       InetAddress host = readAddress(in);
                       int port = in.readUnsignedShort();
                       if (command == 1) {
+                          record("TCP", host, port);
                           remote.setTcpNoDelay(true);
                           remote.connect(new InetSocketAddress(host, port), 10000);
                           reply(out, client.getLocalAddress(), remote.getLocalPort());
@@ -358,6 +585,7 @@ jobs:
                                       if (d.readUnsignedByte() != 0) continue;
                                       InetAddress host = readAddress(d);
                                       int port = d.readUnsignedShort();
+                                      record("UDP", host, port);
                                       outside.send(new DatagramPacket(buffer, p.getLength() - d.available(),
                                               d.available(), host, port));
                                   } catch (IOException ignored) {
