@@ -284,6 +284,28 @@ jobs:
                   bandCard.addView(hint("바꾼 뒤 중지 → 시작하면 적용됩니다."));
                   root.addView(bandCard);
 
+                  LinearLayout udpCard = card();
+                  udpCard.addView(title("UDP 응답 방식"));
+                  LinearLayout udpRow = new LinearLayout(this);
+                  udpRow.setOrientation(LinearLayout.HORIZONTAL);
+                  udpRow.setBackground(bg(0xFFE5E7EB, 12));
+                  udpRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+                  TextView u1 = segment("IP 주소");
+                  TextView u2 = segment("요청 주소");
+                  udpRow.addView(u1, new LinearLayout.LayoutParams(0, dp(42), 1));
+                  udpRow.addView(u2, new LinearLayout.LayoutParams(0, dp(42), 1));
+                  Runnable paintUdp = () -> {
+                      int m = prefs.getInt("udpmode", 1);
+                      paintSeg(u1, m == 1);
+                      paintSeg(u2, m == 2);
+                  };
+                  paintUdp.run();
+                  u1.setOnClickListener(v -> { prefs.edit().putInt("udpmode", 1).apply(); paintUdp.run(); });
+                  u2.setOnClickListener(v -> { prefs.edit().putInt("udpmode", 2).apply(); paintUdp.run(); });
+                  udpCard.addView(udpRow);
+                  udpCard.addView(hint("매칭이 안 되면 '요청 주소'로 바꾸고, 공기계에서 SocksTun을 껐다 켜세요."));
+                  root.addView(udpCard);
+
                   LinearLayout pwCard = card();
                   pwCard.addView(title("Wi-Fi 비밀번호 변경"));
                   EditText oldInput = field("이전 비밀번호");
@@ -321,7 +343,7 @@ jobs:
 
                   LinearLayout logCard = card();
                   logCard.addView(title("접속 기록"));
-                  logCard.addView(hint("공기계가 이 태블릿을 통해 접속한 목적지입니다. 같은 목적지는 횟수(×)로 합쳐집니다."));
+                  logCard.addView(hint("UDP의 ↑는 공기계→서버, ↓는 서버→공기계로 간 패킷 수입니다. TCP는 접속 횟수(×)입니다."));
                   logText = new TextView(this);
                   logText.setTypeface(Typeface.MONOSPACE);
                   logText.setTextSize(12);
@@ -391,38 +413,89 @@ jobs:
               static final int PORT = 1080;
               static volatile String status = "중지됨";
 
-              static final java.util.Map<String, Integer> destinations = java.util.Collections.synchronizedMap(
-                      new java.util.LinkedHashMap<String, Integer>() {
-                          protected boolean removeEldestEntry(java.util.Map.Entry<String, Integer> e) {
+              static class Stat {
+                  String label;
+                  boolean udp;
+                  int up;
+                  int down;
+              }
+
+              static final java.util.Map<String, Stat> destinations = java.util.Collections.synchronizedMap(
+                      new java.util.LinkedHashMap<String, Stat>() {
+                          protected boolean removeEldestEntry(java.util.Map.Entry<String, Stat> e) {
                               return size() > 500;
                           }
                       });
+              static final java.util.concurrent.atomic.AtomicLong udpUp = new java.util.concurrent.atomic.AtomicLong();
+              static final java.util.concurrent.atomic.AtomicLong udpDown = new java.util.concurrent.atomic.AtomicLong();
+              static final java.util.Map<String, InetAddress> dnsCache = new ConcurrentHashMap<>();
 
-              static void record(String kind, InetAddress a, int port) {
+              static void recordSend(String kind, InetAddress a, int port) {
                   String s = a.toString();
-                  if (s.startsWith("/")) s = s.substring(1);
-                  String key = kind + "  " + s + " : " + port;
+                  int slash = s.indexOf('/');
+                  String name = slash > 0 ? s.substring(0, slash) : "";
+                  String ip = a.getHostAddress();
+                  String key = kind + " " + ip + ":" + port;
+                  boolean udp = kind.equals("UDP");
+                  if (udp) udpUp.incrementAndGet();
                   synchronized (destinations) {
-                      Integer n = destinations.remove(key);
-                      destinations.put(key, n == null ? 1 : n + 1);
+                      Stat st = destinations.remove(key);
+                      if (st == null) {
+                          st = new Stat();
+                          st.udp = udp;
+                      }
+                      if (st.up == 0) {
+                          st.label = kind + "  " + (name.isEmpty() ? "" : name + "  ") + ip + ":" + port;
+                      }
+                      st.up++;
+                      destinations.put(key, st);
+                  }
+              }
+
+              static void recordRecv(InetAddress a, int port) {
+                  String ip = a.getHostAddress();
+                  String key = "UDP " + ip + ":" + port;
+                  udpDown.incrementAndGet();
+                  synchronized (destinations) {
+                      Stat st = destinations.remove(key);
+                      if (st == null) {
+                          st = new Stat();
+                          st.udp = true;
+                          st.label = "UDP  " + ip + ":" + port;
+                      }
+                      st.down++;
+                      destinations.put(key, st);
                   }
               }
 
               static String logText() {
                   java.util.List<String> lines = new java.util.ArrayList<>();
                   synchronized (destinations) {
-                      for (java.util.Map.Entry<String, Integer> e : destinations.entrySet()) {
-                          lines.add(e.getKey() + "  ×" + e.getValue());
+                      for (Stat st : destinations.values()) {
+                          String line;
+                          if (st.udp) {
+                              line = st.label + "  ↑" + st.up + " ↓" + st.down;
+                              if (st.down == 0 && st.up >= 3) line += "  (응답 없음)";
+                              else if (st.up == 0) line += "  (서버가 먼저 보냄)";
+                          } else {
+                              line = st.label + "  ×" + st.up;
+                          }
+                          lines.add(line);
                       }
                   }
                   if (lines.isEmpty()) return "아직 접속 기록이 없습니다.";
                   java.util.Collections.reverse(lines);
                   StringBuilder b = new StringBuilder();
+                  b.append("UDP 합계  ↑").append(udpUp.get()).append("  ↓").append(udpDown.get()).append("\n\n");
                   for (int i = 0; i < lines.size() && i < 80; i++) b.append(lines.get(i)).append('\n');
                   return b.toString().trim();
               }
 
-              static void clearLog() { destinations.clear(); }
+              static void clearLog() {
+                  destinations.clear();
+                  udpUp.set(0);
+                  udpDown.set(0);
+              }
 
               private final ExecutorService pool = Executors.newCachedThreadPool();
               private WifiP2pManager manager;
@@ -454,6 +527,7 @@ jobs:
                   }
                   if (running) return START_NOT_STICKY;
                   running = true;
+                  dnsCache.clear();
                   password = getSharedPreferences("s", MODE_PRIVATE).getString("pw", PASSWORD);
                   status = "시작하는 중";
                   wake = getSystemService(PowerManager.class)
@@ -528,7 +602,7 @@ jobs:
                       InetAddress host = readAddress(in);
                       int port = in.readUnsignedShort();
                       if (command == 1) {
-                          record("TCP", host, port);
+                          recordSend("TCP", host, port);
                           remote.setTcpNoDelay(true);
                           remote.connect(new InetSocketAddress(host, port), 10000);
                           reply(out, client.getLocalAddress(), remote.getLocalPort());
@@ -564,8 +638,14 @@ jobs:
               }
 
               private void udp(Socket control, InputStream in, OutputStream out) throws IOException {
+                  final int mode = getSharedPreferences("s", MODE_PRIVATE).getInt("udpmode", 1);
+                  final java.util.Map<String, byte[]> orig = new ConcurrentHashMap<>();
                   DatagramSocket inside = new DatagramSocket(new InetSocketAddress(control.getLocalAddress(), 0));
                   DatagramSocket outside = new DatagramSocket();
+                  inside.setReceiveBufferSize(1 << 20);
+                  inside.setSendBufferSize(1 << 20);
+                  outside.setReceiveBufferSize(1 << 20);
+                  outside.setSendBufferSize(1 << 20);
                   sockets.add(inside);
                   sockets.add(outside);
                   SocketAddress[] phone = new SocketAddress[1];
@@ -583,11 +663,47 @@ jobs:
                                               new ByteArrayInputStream(buffer, 0, p.getLength()));
                                       d.readUnsignedShort();
                                       if (d.readUnsignedByte() != 0) continue;
-                                      InetAddress host = readAddress(d);
-                                      int port = d.readUnsignedShort();
-                                      record("UDP", host, port);
-                                      outside.send(new DatagramPacket(buffer, p.getLength() - d.available(),
-                                              d.available(), host, port));
+                                      int type = d.readUnsignedByte();
+                                      byte[] raw = new byte[type == 1 ? 4 : type == 4 ? 16 : d.readUnsignedByte()];
+                                      d.readFully(raw);
+                                      final int port = d.readUnsignedShort();
+                                      int length = d.available();
+                                      int offset = p.getLength() - length;
+                                      final byte[] block = new byte[(type == 3 ? 2 : 1) + raw.length];
+                                      block[0] = (byte) type;
+                                      if (type == 3) {
+                                          block[1] = (byte) raw.length;
+                                          System.arraycopy(raw, 0, block, 2, raw.length);
+                                      } else {
+                                          System.arraycopy(raw, 0, block, 1, raw.length);
+                                      }
+                                      InetAddress host;
+                                      if (type == 3) {
+                                          final String name = new String(raw, StandardCharsets.US_ASCII);
+                                          host = dnsCache.get(name);
+                                          if (host == null) {
+                                              final byte[] payload = java.util.Arrays.copyOfRange(buffer, offset, offset + length);
+                                              pool.execute(() -> {
+                                                  try {
+                                                      InetAddress a = InetAddress.getByName(name);
+                                                      if (dnsCache.size() > 500) dnsCache.clear();
+                                                      dnsCache.put(name, a);
+                                                      if (orig.size() > 2000) orig.clear();
+                                                      orig.put(a.getHostAddress() + ":" + port, block);
+                                                      recordSend("UDP", a, port);
+                                                      outside.send(new DatagramPacket(payload, payload.length, a, port));
+                                                  } catch (IOException ignored) {
+                                                  }
+                                              });
+                                              continue;
+                                          }
+                                      } else {
+                                          host = InetAddress.getByAddress(raw);
+                                      }
+                                      if (orig.size() > 2000) orig.clear();
+                                      orig.put(host.getHostAddress() + ":" + port, block);
+                                      recordSend("UDP", host, port);
+                                      outside.send(new DatagramPacket(buffer, offset, length, host, port));
                                   } catch (IOException ignored) {
                                   }
                               }
@@ -600,10 +716,18 @@ jobs:
                               while (true) {
                                   DatagramPacket p = new DatagramPacket(buffer, buffer.length);
                                   outside.receive(p);
-                                  byte[] from = p.getAddress().getAddress();
+                                  recordRecv(p.getAddress(), p.getPort());
+                                  byte[] block = mode == 2
+                                          ? orig.get(p.getAddress().getHostAddress() + ":" + p.getPort()) : null;
                                   ByteArrayOutputStream b = new ByteArrayOutputStream();
-                                  b.write(new byte[]{0, 0, 0, (byte) (from.length == 4 ? 1 : 4)});
-                                  b.write(from);
+                                  b.write(new byte[]{0, 0, 0});
+                                  if (block != null) {
+                                      b.write(block);
+                                  } else {
+                                      byte[] from = p.getAddress().getAddress();
+                                      b.write(from.length == 4 ? 1 : 4);
+                                      b.write(from);
+                                  }
                                   b.write(p.getPort() >> 8);
                                   b.write(p.getPort());
                                   b.write(buffer, 0, p.getLength());
